@@ -35,12 +35,13 @@ static int parse_encoding(const char *s, encoding_t *out) {
 
 static void usage(const char *prog) {
     fprintf(stderr,
-        "Usage: %s [OPTIONS] INPUT\n"
+        "Usage: %s -e ENC [OPTIONS] [INPUT]\n"
         "Convert INPUT from a legacy Cyrillic encoding to UTF-8.\n\n"
         "Options:\n"
-        "  -e, --encoding NAME   Input encoding (default: cp1251).\n"
+        "  INPUT                 Input file (default: stdin; '-' = stdin)."
+        "  -e, --encoding NAME   Input encoding.\n"
         "                        One of: cp1251, iso-8859-5, koi8r.\n"
-        "  -o, --output FILE     Output file (default: stdout).\n"
+        "  -o, --output FILE     Output file (default: stdout; '-' = stdout).\n"
         "  -h, --help            Show this help and exit.\n",
         prog);
 }
@@ -51,6 +52,7 @@ int main(int argc, char *argv[])
     const char *infile = NULL;
     const char *outfile = "out.txt";
 
+    bool encoding_assigned = false;
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i];
 
@@ -58,32 +60,34 @@ int main(int argc, char *argv[])
             usage(argv[0]);
             return 0;
         } else if (!strcmp(a, "-e") || !strcmp(a, "--encoding")) {
+            if (encoding_assigned) { fprintf(stderr, "error: repeated -e option\n"); return 2; }
             if (++i >= argc) { fprintf(stderr, "error: -e requires a value\n"); return 2; }
             if (parse_encoding(argv[i], &enc) != 0) {
                 fprintf(stderr, "error: unknown encoding '%s'\n", argv[i]);
                 return 2;
             }
+            encoding_assigned = true;
         } else if (!strcmp(a, "-o") || !strcmp(a, "--output")) {
             if (++i >= argc) { fprintf(stderr, "error: -o requires a value\n"); return 2; }
             outfile = argv[i];
             // - после -o — писать в stdout
-        } else if (a[0] == '-' && a[1] != '\0') {
+        } else if (a[0] == '-' && a[1] != '\0') { // a[0] == '-' && a[1] == '\0' — одиночный дефис
             fprintf(stderr, "error: unknown option '%s'\n", a);
             return 2;
             // POSIX Utility Syntax Guidelines (Guideline 13)
-            // Если программа ожидает входной файл, - означает stdin (стандартный ввод)
+            // Если программа ожидает входной файл, '-' означает stdin (стандартный ввод)
             //   tar -xzf -: извлекает архив, который читается из stdin
             //   cat -     : читает из stdin и выводит в stdout (эквивалентно cat /dev/stdin)
-            // Если программа ожидает выходной файл, - означает stdout (стандартный вывод).
-            //   wget -O - <URL>: -O задаёт выходной файл. - здесь означает писать в stdout
+            // Если программа ожидает выходной файл, '-' означает stdout (стандартный вывод).
+            //   wget -O - <URL>: -O задаёт выходной файл. '-' здесь означает писать в stdout
 
             // myprog - -o - — конвейер, поэтому возможно: cat in.txt | myprog - -o - > out.txt
-        } else {
-            // - в позиции infile — читать из stdin
+        } else { // - в позиции infile — читать из stdin
             if (infile) {
                 fprintf(stderr, "error: unexpected argument '%s'\n", a);
                 return 2;
             }
+
             infile = a;
         }
     }
@@ -93,16 +97,16 @@ int main(int argc, char *argv[])
     if (strcmp(infile, outfile) == 0 && strcmp(infile, "-") != 0) { // Защита от открытия одного и того же файла и на чтение, и на запись
         fprintf(stderr, "error: input and output are the same file: %s\n", infile);
         return 2;
-        // 2, не 1 — Это ошибка использования (пользователь неверно вызвал программу),
-        // а не ошибка выполнения (не открылся файл, упало чтение).
-        // Соглашение: 2 — ошибка аргументов, 1 — ошибка I/O. Сравнение имён — это про аргументы.
+        // Соглашение: 2 — ошибка аргументов, 1 — ошибка I/O
+        // 2 — это ошибка использования (пользователь неверно вызвал программу),
+        // 1 — это ошибка выполнения (не открылся файл, упало чтение).
 
-// Если нужна полная защита, есть два пути:
-// stat обоих путей и сравнение st_ino + st_dev. Совпали — тот же файл (учитывает ./, симлинки, хардлинки, регистр, если ФС так устроена). Не открывайте out, пока не убедились. Минус: stat может не сработать для - (поток), и нужна отдельная ветка; для несуществующего outfile stat вернёт ошибку — это нормально, файла ещё нет, усечения не будет.
-// Писать во временный файл + rename в конце. fopen(tmp, "wb"), работа, fclose(tmp), rename(tmp, outfile). rename атомарен, исходный outfile не тронут, пока новый не готов. Защищает от всех алиасов и заодно от падения посреди записи (старый файл остаётся целым). Дороже по коду, но это правильное решение для утилиты, которая может затереть данные.
+        // Если нужна полная защита, есть два пути:
+        // stat обоих путей и сравнение st_ino + st_dev. Совпали — тот же файл (учитывает ./, симлинки, хардлинки, регистр, если ФС так устроена). Не открывайте out, пока не убедились. Минус: stat может не сработать для - (поток), и нужна отдельная ветка; для несуществующего outfile stat вернёт ошибку — это нормально, файла ещё нет, усечения не будет.
+        // Писать во временный файл + rename в конце. fopen(tmp, "wb"), работа, fclose(tmp), rename(tmp, outfile). rename атомарен, исходный outfile не тронут, пока новый не готов. Защищает от всех алиасов и заодно от падения посреди записи (старый файл остаётся целым). Дороже по коду, но это правильное решение для утилиты, которая может затереть данные.
     }
 
-    FILE *in  = (strcmp(infile,  "-") == 0) ? stdin  : fopen(infile,  "rb"); // rb: бинарный режим, без преобразования окончаний строк.
+    FILE *in  = (strcmp(infile,  "-") == 0) ? stdin : fopen(infile,  "rb"); // rb: бинарный режим, без преобразования окончаний строк.
     // Сообщаем причину ошибки открытия файла.
     if (!in) {
         perror(infile); return 1;
@@ -139,6 +143,8 @@ int main(int argc, char *argv[])
             uint32_t unicode_code_point = 0;
 
             if (current_byte < 0x80) {
+                // Первые 128 значений (0x00–0x7F) соответствуют ASCII и не требуют отдельной
+                // таблицы преобразования KOI8-R: они совпадают с Unicode для этих символов.
                 unicode_code_point = current_byte;
             } else {
                 int effective_row = high - rows; // поскольку строки таблицы соответствия начинаются не с 0
@@ -149,13 +155,18 @@ int main(int argc, char *argv[])
                     printf("skip: %u, (0x04%x)", current_byte, current_byte);
                     continue;
                 } else {
+                    // Оставшиеся 128 значений (0x80–0xFF) требуют таблицы соответствий.
                     unicode_code_point = koi8r_table[effective_pos];
                     printf("unicode code point U+%04X\n\n", unicode_code_point);
                 }
             }
 
+            // перед кодированием UTF-8 необходимо проверять допустимость Code Point:
+            // - диапазон не выше U+10FFFF
+            // - суррогаты U+D800–U+DFFF недопустимы
             if (is_surrogate(unicode_code_point)) {
-                printf("skip:\n  %u, (0x04%x)", current_byte, current_byte);
+                printf("skip:\n"
+                       "  %u, (0x04%x)", current_byte, current_byte);
                 printf("  surrogate unicode code point U+%04X\n\n", unicode_code_point);
                 continue;
             } else if (is_out_of_range(unicode_code_point)) {
