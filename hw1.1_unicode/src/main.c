@@ -2,122 +2,66 @@
 #include <stdlib.h>
 #include <inttypes.h>
 #include <stdbool.h>
-#include "tables.h"
+#include <string.h>
+#include <errno.h>
 
-static inline bool is_surrogate(uint32_t cp) { /* #define IS_SURROGATE(cp) ((cp) >= 0xD800 && (cp) <= 0xDFFF) */
-    return cp >= 0xD800 && cp <= 0xDFFF;
+#include "cmd_parser.h"
+#include "unicode_helpers.h"
+
+typedef struct {
+    FILE* in;
+    FILE* out;
+} files_t;
+
+int open_files(const char* infile, const char* outfile, files_t* files) {
+    // чтобы при !in не возвращать непроинициализированную структуру
+    // после ошибок структура должна иметь определённое, заранее понятное состояние
+    files->in = NULL;
+    files->out = NULL;
+
+    files->in = (!infile || strcmp(infile,  "-") == 0)
+        ? stdin
+        : fopen(infile,  "rb"); // rb: бинарный режим, без преобразования окончаний строк
+
+    // сообщаем причину ошибки открытия файла
+    if (!files->in) {
+        perror(infile);
+        return 0;
+    }
+
+    files->out = (!outfile || strcmp(outfile, "-") == 0)
+        ? stdout
+        : fopen(outfile, "wb"); // усекает или создает новый
+    
+    if (!files->out) {
+        perror(outfile);
+        if (files->in != stdin) fclose(files->in);
+        
+        files->in = NULL;
+        return 0;
+    }
+
+    return 1;
 }
 
-static inline bool is_out_of_range(uint32_t cp) {
-    return cp > 0x10FFFF;
-}
+int close_files(files_t files) {
 
-typedef enum {
-    ENC_CP1251        = 0,
-    ENC_ISO_8859_5    = 1,
-    ENC_KOI8R         = 2,
-    ENC_COUNT
-} encoding_t;
-
-static const uint16_t *const encoding_tables[ENC_COUNT] = {
-    [ENC_CP1251]        = cp1251_table,
-    [ENC_ISO_8859_5]    = iso8859_5_table,
-    [ENC_KOI8R]         = koi8r_table,
-};
-
-
-static int parse_encoding(const char *s, encoding_t *out) {
-    if (!strcasecmp(s, "cp1251"))    { *out = ENC_CP1251;     return 0; }
-    if (!strcasecmp(s, "iso8859_5")) { *out = ENC_ISO_8859_5; return 0; }
-    if (!strcasecmp(s, "koi8r"))     { *out = ENC_KOI8R;      return 0; }
-    return -1;
-}
-
-static void usage(const char *prog) {
-    fprintf(stderr,
-        "Usage: %s -e ENC [OPTIONS] [INPUT]\n"
-        "Convert INPUT from a legacy Cyrillic encoding to UTF-8.\n\n"
-        "Options:\n"
-        "  INPUT                 Input file (default: stdin; '-' = stdin)."
-        "  -e, --encoding NAME   Input encoding.\n"
-        "                        One of: cp1251, iso-8859-5, koi8r.\n"
-        "  -o, --output FILE     Output file (default: stdout; '-' = stdout).\n"
-        "  -h, --help            Show this help and exit.\n",
-        prog);
 }
 
 int main(int argc, char *argv[])
 {
-    encoding_t enc = ENC_CP1251;
-    const char *infile = NULL;
-    const char *outfile = "out.txt";
-
-    bool encoding_assigned = false;
-    for (int i = 1; i < argc; i++) {
-        const char *a = argv[i];
-
-        if (!strcmp(a, "-h") || !strcmp(a, "--help")) {
-            usage(argv[0]);
-            return 0;
-        } else if (!strcmp(a, "-e") || !strcmp(a, "--encoding")) {
-            if (encoding_assigned) { fprintf(stderr, "error: repeated -e option\n"); return 2; }
-            if (++i >= argc) { fprintf(stderr, "error: -e requires a value\n"); return 2; }
-            if (parse_encoding(argv[i], &enc) != 0) {
-                fprintf(stderr, "error: unknown encoding '%s'\n", argv[i]);
-                return 2;
-            }
-            encoding_assigned = true;
-        } else if (!strcmp(a, "-o") || !strcmp(a, "--output")) {
-            if (++i >= argc) { fprintf(stderr, "error: -o requires a value\n"); return 2; }
-            outfile = argv[i];
-            // - после -o — писать в stdout
-        } else if (a[0] == '-' && a[1] != '\0') { // a[0] == '-' && a[1] == '\0' — одиночный дефис
-            fprintf(stderr, "error: unknown option '%s'\n", a);
-            return 2;
-            // POSIX Utility Syntax Guidelines (Guideline 13)
-            // Если программа ожидает входной файл, '-' означает stdin (стандартный ввод)
-            //   tar -xzf -: извлекает архив, который читается из stdin
-            //   cat -     : читает из stdin и выводит в stdout (эквивалентно cat /dev/stdin)
-            // Если программа ожидает выходной файл, '-' означает stdout (стандартный вывод).
-            //   wget -O - <URL>: -O задаёт выходной файл. '-' здесь означает писать в stdout
-
-            // myprog - -o - — конвейер, поэтому возможно: cat in.txt | myprog - -o - > out.txt
-        } else { // - в позиции infile — читать из stdin
-            if (infile) {
-                fprintf(stderr, "error: unexpected argument '%s'\n", a);
-                return 2;
-            }
-
-            infile = a;
-        }
-    }
-
-    if (!infile) { usage(argv[0]); return 2; }
-
-    if (strcmp(infile, outfile) == 0 && strcmp(infile, "-") != 0) { // Защита от открытия одного и того же файла и на чтение, и на запись
-        fprintf(stderr, "error: input and output are the same file: %s\n", infile);
+    parse_result_t cmd;
+    if (parse_cmd_line(argc, argv, &cmd) != 0) {
         return 2;
-        // Соглашение: 2 — ошибка аргументов, 1 — ошибка I/O
-        // 2 — это ошибка использования (пользователь неверно вызвал программу),
-        // 1 — это ошибка выполнения (не открылся файл, упало чтение).
-
-        // Если нужна полная защита, есть два пути:
-        // stat обоих путей и сравнение st_ino + st_dev. Совпали — тот же файл (учитывает ./, симлинки, хардлинки, регистр, если ФС так устроена). Не открывайте out, пока не убедились. Минус: stat может не сработать для - (поток), и нужна отдельная ветка; для несуществующего outfile stat вернёт ошибку — это нормально, файла ещё нет, усечения не будет.
-        // Писать во временный файл + rename в конце. fopen(tmp, "wb"), работа, fclose(tmp), rename(tmp, outfile). rename атомарен, исходный outfile не тронут, пока новый не готов. Защищает от всех алиасов и заодно от падения посреди записи (старый файл остаётся целым). Дороже по коду, но это правильное решение для утилиты, которая может затереть данные.
     }
 
-    FILE *in  = (strcmp(infile,  "-") == 0) ? stdin : fopen(infile,  "rb"); // rb: бинарный режим, без преобразования окончаний строк.
-    // Сообщаем причину ошибки открытия файла.
-    if (!in) {
-        perror(infile); return 1;
+    files_t files;
+    if (!open_files(cmd.infile, cmd.outfile, &files)) {
+        return EXIT_FAILURE;
     }
 
-    FILE *out = (strcmp(outfile, "-") == 0) ? stdout : fopen(outfile, "wb"); // усекает или создает новый
-    if (!out) {
-        perror(outfile);
-        if (in != stdin) fclose(in);
-        return 1;
-    }
+    FILE* in = files.in;
+    FILE* out = files.out;
 
     unsigned char buffer[1024];         // Буфер на стеке: 1024 байта.
     unsigned char output_buffer[1024];  // Выходной буфер
@@ -127,72 +71,39 @@ int main(int argc, char *argv[])
     int rc = 0;
 
     int current_output_pos = 0;
-    while ((bytes_read = fread(buffer, 1, sizeof(buffer), in)) > 0) {
+    for (;;) {
+        bytes_read = fread(buffer, 1, sizeof(buffer), in);
+
+        // TODO: read-write errors
+        // int read_error = ferror(files.in);
+        // int read_errno = errno;  // Сохраняем причину ошибки чтения.
+
         for (size_t i = 0; i < bytes_read; ++i) {
-            // printf("%02X ", buffer[i]); // Демонстрация: выводим каждый байт в HEX.
-            current_output_pos = current_output_pos % sizeof(output_buffer);
             unsigned char current_byte = buffer[i];
-            printf("byte in file: %d\n", current_byte);
-            // 208 = D0 = 11010000
-            uint8_t high = (current_byte & 0xF0) >> 4; // 0x0D = 1101 = D = 13
-            uint8_t low  = current_byte & 0x0F;        // 0x00 = 0000 = 0 = 0
-
-            printf("high half byte: %d\n", (high & 0x0F));
-            printf("low half byte: %d\n", (low & 0xF0));
-
             uint32_t unicode_code_point = 0;
-
-            if (current_byte < 0x80) {
-                // Первые 128 значений (0x00–0x7F) соответствуют ASCII и не требуют отдельной
-                // таблицы преобразования KOI8-R: они совпадают с Unicode для этих символов.
-                unicode_code_point = current_byte;
-            } else {
-                int effective_row = high - rows; // поскольку строки таблицы соответствия начинаются не с 0
-                int effective_col = low;
-
-                int effective_pos = effective_row * cols + effective_col;
-                if (effective_pos > 127) {
-                    printf("skip: %u, (0x04%x)", current_byte, current_byte);
-                    continue;
-                } else {
-                    // Оставшиеся 128 значений (0x80–0xFF) требуют таблицы соответствий.
-                    unicode_code_point = koi8r_table[effective_pos];
-                    printf("unicode code point U+%04X\n\n", unicode_code_point);
-                }
-            }
-
-            // перед кодированием UTF-8 необходимо проверять допустимость Code Point:
-            // - диапазон не выше U+10FFFF
-            // - суррогаты U+D800–U+DFFF недопустимы
-            if (is_surrogate(unicode_code_point)) {
-                printf("skip:\n"
-                       "  %u, (0x04%x)", current_byte, current_byte);
-                printf("  surrogate unicode code point U+%04X\n\n", unicode_code_point);
-                continue;
-            } else if (is_out_of_range(unicode_code_point)) {
-                printf("skip:\n  %u, (0x04%x)", current_byte, current_byte);
-                printf("  out of range unicode code point U+%04X\n\n", unicode_code_point);
+            if (!get_unicode_code_point(current_byte, &cmd.encoding, &unicode_code_point)) {
                 continue;
             }
-
-            // вычислять количество байт, кодирующих code point; или просто принять 2 сразу
-
-            ++current_output_pos;
-            output_buffer[current_output_pos] = current_byte;
+            
+            current_output_pos = current_output_pos % sizeof(output_buffer);
+            output_buffer[current_output_pos++] = current_byte;
 
             if (fwrite(buffer, 1, bytes_read, out) != bytes_read) {
                 perror("fwrite");
                 rc = 1;
                 break;
             }
+
+            // if (read_error) {
+            //     fprintf(stderr, "read: %s\n", strerror(read_errno));
+            //     rc = EXIT_FAILURE;
+            // }
         }
     }
 
-    if (rc == 0) {
-        if (ferror(in)) { perror("fread"); rc = 1; } /* ошибка чтения */
-        else if (feof(in)) { /* нормальный конец файла, ничего не делаем */ }
-        else               { /* сюда попасть не должны */ }
-    }
+    close_files(files);
+    if (ferror(in)) { perror("fread"); rc = 1; } /* ошибка чтения */
+    else if (feof(in)) { /* нормальный конец файла, ничего не делаем */ }
 
     if (in != stdin && fclose(in) == EOF) {
         perror("fclose(in)");

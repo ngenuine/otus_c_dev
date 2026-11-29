@@ -1,4 +1,8 @@
-﻿#include "tables.h"
+﻿#include "unicode_helpers.h"
+
+#include <stdbool.h>
+#include <stdio.h>
+#include <strings.h>   /* strcasecmp — POSIX */
 
 const int rows = 8;
 const int cols = 16;
@@ -34,3 +38,82 @@ const uint32_t iso8859_5_table[128] = {
     0x042E, 0x0410, 0x0411, 0x0426, 0x0414, 0x0415, 0x0424, 0x0413, 0x0425, 0x0418, 0x0419, 0x041A, 0x041B, 0x041C, 0x041D, 0x041E,
     0x041F, 0x042F, 0x0420, 0x0421, 0x0422, 0x0423, 0x0416, 0x0412, 0x042C, 0x042B, 0x0417, 0x0428, 0x042D, 0x0429, 0x0427, 0x042A
 };
+
+static const uint32_t *const encoding_tables[ENC_COUNT] = {
+    [ENC_CP1251]        = cp1251_table,
+    [ENC_ISO_8859_5]    = iso8859_5_table,
+    [ENC_KOI8R]         = koi8r_table,
+};
+
+bool is_surrogate(uint32_t cp) { /* #define IS_SURROGATE(cp) ((cp) >= 0xD800 && (cp) <= 0xDFFF) */
+    return cp >= 0xD800 && cp <= 0xDFFF;
+}
+
+bool is_out_of_range(uint32_t cp) {
+    return cp > 0x10FFFF;
+}
+
+int parse_encoding(const char *s, encoding_t *out) {
+    if (!strcasecmp(s, "cp1251"))    { *out = ENC_CP1251;     return 0; }
+    if (!strcasecmp(s, "iso8859_5")) { *out = ENC_ISO_8859_5; return 0; }
+    if (!strcasecmp(s, "koi8r"))     { *out = ENC_KOI8R;      return 0; }
+    return -1;
+}
+
+bool check_range(uint32_t code_point) {
+    // перед кодированием UTF-8 необходимо проверять допустимость Code Point
+    if (is_out_of_range(code_point)) { // диапазон не выше U+10FFFF
+        printf("  out of range unicode code point U+%04X\n\n", code_point);
+        return false;
+    }
+    // суррогаты (для 3-байтовых code point) U+D800–U+DFFF недопустимы
+    if (is_surrogate(code_point)) {
+        printf("  surrogate unicode code point U+%04X\n\n", code_point);
+        return false;
+    }
+
+    return true;
+}
+
+bool get_unicode_code_point(unsigned char byte, encoding_t* encoding, uint32_t* unicode_code_point) {
+    printf("byte: %u (0x%02X)\n", byte, byte); // 208 = D0 = 11010000
+
+    uint8_t high = (byte & 0xF0) >> 4; // 0x0D = 1101 = D = 13
+    uint8_t low  = byte & 0x0F;        // 0x00 = 0000 = 0 = 0
+    printf("high half byte: %d\n", (high & 0x0F));
+    printf("low half byte: %d\n", (low & 0xF0));
+
+    uint32_t result = 0;
+    if (byte < 0x80) {
+        // Первые 128 значений (0x00–0x7F) соответствуют ASCII и не требуют отдельной
+        // таблицы преобразования KOI8-R: они совпадают с Unicode для этих символов.
+        result = byte;
+    } else {
+        int effective_row = high - rows; // -rows, поскольку строки таблицы соответствия начинаются не с 0 (ascii)
+        int effective_col = low;
+
+        int effective_pos = effective_row * cols + effective_col;
+        if (effective_pos > 127) {
+            printf("skip: %u, (0x04%x)", byte, byte);
+            return false;
+        } else {
+            if (*encoding < ENC_CP1251 || *encoding > ENC_KOI8R) {
+                fprintf(stderr, "error: -e requires a valid value\n");
+            }
+            const uint32_t* encoding_table = encoding_tables[*encoding];
+
+            // Оставшиеся 128 значений (0x80–0xFF) требуют таблицы соответствий.
+            result = encoding_table[effective_pos];
+            printf("unicode code point U+%04X\n\n", result);
+        }
+    }
+
+    if (!check_range(result)) {
+        printf("skip: %u, (0x04%x)", byte, byte);
+        return false;
+    }
+
+    *unicode_code_point = result;
+
+    return true;
+}

@@ -10,8 +10,9 @@ set(CMAKE_C_EXTENSIONS OFF)
 find_package(Threads REQUIRED) # предпочтительнее прямого -lpthread
 
 add_executable(unicode
-    main.c
-    tables.c
+    src/main.c
+    src/unicode_helpers.c
+    src/cmd_parser.c
 )
 
 target_compile_options(unicode PRIVATE
