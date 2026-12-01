@@ -51,8 +51,9 @@ int close_files(files_t files) {
 int main(int argc, char *argv[])
 {
     parse_result_t cmd;
-    if (parse_cmd_line(argc, argv, &cmd) != 0) {
-        return 2;
+    int parse_rc = parse_cmd_line(argc, argv, &cmd);
+    if (cmd.infile == NULL || cmd.outfile == NULL || parse_rc > 0) {
+        return parse_rc;
     }
 
     files_t files;

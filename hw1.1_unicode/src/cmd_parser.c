@@ -22,6 +22,10 @@ void usage(const char *prog) {
 }
 
 int parse_cmd_line(int argc, char *argv[], parse_result_t* result) {
+
+    result->infile = NULL;
+    result->outfile = NULL;
+
     encoding_t enc = ENC_CP1251;
     const char *infile = NULL;
     const char *outfile = NULL;
@@ -32,20 +36,20 @@ int parse_cmd_line(int argc, char *argv[], parse_result_t* result) {
 
         if (!strcmp(a, "-h") || !strcmp(a, "--help")) {
             usage(argv[0]);
-            exit(0); // TODO: exclude exit?
+            return 0;
         } else if (!strcmp(a, "-e") || !strcmp(a, "--encoding")) {
-            if (++i >= argc) { fprintf(stderr, "error: -e requires a value\n"); exit(2); }
+            if (++i >= argc) { fprintf(stderr, "error: -e requires a value\n"); return 2; }
             if (parse_encoding(argv[i], &enc) != 0) {
                 fprintf(stderr, "error: unknown encoding '%s'\n", argv[i]);
-                exit(2);
+                return 2;
             }
             encoding_assigned = true;
         } else if (!strcmp(a, "-o") || !strcmp(a, "--output")) {
-            if (++i >= argc) { fprintf(stderr, "error: -o requires a value\n"); exit(2); }
+            if (++i >= argc) { fprintf(stderr, "error: -o requires a value\n"); return 2; }
             outfile = argv[i]; // - после -o — писать в stdout
         } else if (a[0] == '-' && a[1] != '\0') { // a[0] == '-' && a[1] == '\0' — одиночный дефис
             fprintf(stderr, "error: unknown option '%s'\n", a);
-            exit(2);
+            return 2;
             // POSIX Utility Syntax Guidelines (Guideline 13)
             // Если программа ожидает входной файл, '-' означает stdin (стандартный ввод)
             //   tar -xzf -: извлекает архив, который читается из stdin
@@ -57,7 +61,7 @@ int parse_cmd_line(int argc, char *argv[], parse_result_t* result) {
         } else { // - в позиции infile — читать из stdin
             if (infile) {
                 fprintf(stderr, "error: unexpected argument '%s'\n", a);
-                exit(2);
+                return 2;
             }
 
             infile = a; // первый не-опционный токен становится infile
@@ -66,14 +70,14 @@ int parse_cmd_line(int argc, char *argv[], parse_result_t* result) {
 
     if (!encoding_assigned) {
         fprintf(stderr, "error: encoding is required\n");
-        exit(2);
+        return 2;
     }
 
     if ((infile && outfile)
         && strcmp(infile, outfile) == 0
         && strcmp(infile, "-") != 0) { // Защита от открытия одного и того же файла и на чтение, и на запись
         fprintf(stderr, "error: input and output are the same file: %s\n", infile);
-        exit(2);
+        return 2;
         // Соглашение: 2 — ошибка аргументов, 1 — ошибка I/O
         // 2 — это ошибка использования (пользователь неверно вызвал программу),
         // 1 — это ошибка выполнения (не открылся файл, упало чтение).
