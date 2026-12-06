@@ -1,5 +1,5 @@
 #include "cmd_parser.h"
-#include "unicode_helpers.h"
+#include "unicode_converter.h"
 
 #include <stdbool.h>
 #include <stdio.h>

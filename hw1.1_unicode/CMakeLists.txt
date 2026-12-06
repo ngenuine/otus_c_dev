@@ -11,8 +11,9 @@ find_package(Threads REQUIRED) # предпочтительнее прямого
 
 add_executable(unicode
     src/main.c
-    src/unicode_helpers.c
     src/cmd_parser.c
+    src/read_write.c
+    src/unicode_converter.c
 )
 
 target_compile_options(unicode PRIVATE

@@ -6,47 +6,8 @@
 #include <errno.h>
 
 #include "cmd_parser.h"
-#include "unicode_helpers.h"
-
-typedef struct {
-    FILE* in;
-    FILE* out;
-} files_t;
-
-int open_files(const char* infile, const char* outfile, files_t* files) {
-    // чтобы при !in не возвращать непроинициализированную структуру
-    // после ошибок структура должна иметь определённое, заранее понятное состояние
-    files->in = NULL;
-    files->out = NULL;
-
-    files->in = (!infile || strcmp(infile,  "-") == 0)
-        ? stdin
-        : fopen(infile,  "rb"); // rb: бинарный режим, без преобразования окончаний строк
-
-    // сообщаем причину ошибки открытия файла
-    if (!files->in) {
-        perror(infile);
-        return 0;
-    }
-
-    files->out = (!outfile || strcmp(outfile, "-") == 0)
-        ? stdout
-        : fopen(outfile, "wb"); // усекает или создает новый
-    
-    if (!files->out) {
-        perror(outfile);
-        if (files->in != stdin) fclose(files->in);
-        
-        files->in = NULL;
-        return 0;
-    }
-
-    return 1;
-}
-
-int close_files(files_t files) {
-
-}
+#include "read_write.h"
+#include "unicode_converter.h"
 
 int main(int argc, char *argv[])
 {
@@ -64,59 +25,9 @@ int main(int argc, char *argv[])
     FILE* in = files.in;
     FILE* out = files.out;
 
-    unsigned char buffer[1024];         // Буфер на стеке: 1024 байта.
-    unsigned char output_buffer[1024];  // Выходной буфер
-
-    size_t bytes_read;                  // fread возвращает количество успешно прочитанных элементов.
-
-    int rc = 0;
-
-    int current_output_pos = 0;
-    for (;;) {
-        bytes_read = fread(buffer, 1, sizeof(buffer), in);
-
-        // TODO: read-write errors
-        // int read_error = ferror(files.in);
-        // int read_errno = errno;  // Сохраняем причину ошибки чтения.
-
-        for (size_t i = 0; i < bytes_read; ++i) {
-            unsigned char current_byte = buffer[i];
-            uint32_t unicode_code_point = 0;
-            if (!get_unicode_code_point(current_byte, &cmd.encoding, &unicode_code_point)) {
-                continue;
-            }
-            
-            current_output_pos = current_output_pos % sizeof(output_buffer);
-            output_buffer[current_output_pos++] = current_byte;
-
-            if (fwrite(buffer, 1, bytes_read, out) != bytes_read) {
-                perror("fwrite");
-                rc = 1;
-                break;
-            }
-
-            // if (read_error) {
-            //     fprintf(stderr, "read: %s\n", strerror(read_errno));
-            //     rc = EXIT_FAILURE;
-            // }
-        }
-    }
-
-    close_files(files);
-    if (ferror(in)) { perror("fread"); rc = 1; } /* ошибка чтения */
-    else if (feof(in)) { /* нормальный конец файла, ничего не делаем */ }
-
-    if (in != stdin && fclose(in) == EOF) {
-        perror("fclose(in)");
-        rc = 1;
-    }
-
-    if (out == stdout) {
-        if (fflush(stdout) == EOF) { perror("fflush(stdout)"); rc = 1; }
-    } else if (fclose(out) == EOF) {
-        perror("fclose(out)");
-        rc = 1;
-    }
+    int rc = EXIT_SUCCESS;
+    if (to_utf8_converter(in, out, cmd.encoding) != 0) rc = EXIT_FAILURE;
+    if (close_files(files) != 0)                       rc = EXIT_FAILURE;
 
     return rc;
 }

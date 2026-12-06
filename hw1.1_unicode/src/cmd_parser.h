@@ -1,7 +1,7 @@
 ﻿#ifndef CMD_PARSE_H
 #define CMD_PARSE_H
 
-#include "unicode_helpers.h"
+#include "unicode_converter.h"
 
 typedef struct {
     const char* infile;
